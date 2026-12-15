@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Lyrics Live</title>
+<meta name="description" content="Synced lyrics and a translation for whatever I'm playing on Spotify.">
+<meta property="og:title" content="Lyrics Live">
+<meta property="og:description" content="Synced lyrics and a translation for whatever I'm playing on Spotify.">
+<link rel="icon" href="favicon.ico" sizes="48x48">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="icon-512.png" type="image/png" sizes="512x512">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  :root { color-scheme: dark; --bg: #111214; --fg: #f2f2f2; --dim: #6f727b; --tr: #f0b85a; --tr-dim: #7a6a4c;
+    --big: 30px; --big-tr: 24px; --small: .633;
+    --gap: 20px; --reach: 99; } /* gap below each line; lines further than --reach from the sung one are hidden */ /* same as the iOS app: sung line 30/24, the rest 19/15 */
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    padding: max(20px, env(safe-area-inset-top)) 24px 0;
+  }
+  header { color: var(--dim); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
+  #lyrics { flex: 1; overflow-y: auto; scroll-behavior: smooth; padding: 38vh 0; max-width: 760px; width: 100%; margin: 0 auto;
+    mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); scrollbar-width: none; }
+  #lyrics::-webkit-scrollbar { display: none; }
+  /* Every line is laid out at the sung size and only shrunk with a transform (heights set by fit()), so its words
+     wrap the same way big or small: nothing reflows as the song moves (owner, Dec 14 2026; same as iOS). */
+  .line { color: var(--dim); transform-origin: 0 0; overflow: visible;
+    transition: transform .25s ease-out, height .25s ease-out, opacity .25s, color .2s; }
+  .line { padding-bottom: var(--gap); } /* fit() keeps the gap unscaled */
+  .line .o { font-size: var(--big); font-weight: 700; line-height: 1.2; }
+  .line .tr { font-size: var(--big-tr); font-weight: 400; line-height: 1.2; margin-top: 4px; color: var(--tr-dim); }
+  .line.on { color: var(--fg); }
+  .line.on .tr { color: var(--tr); }
+  #status { font-size: 22px; color: var(--dim); text-align: center; }
+  #status a { color: var(--fg); }
+  /* Desktop only: record sleeve (album art) with the vinyl sliding out of it, spinning while the song plays. */
+  #deck { display: none; }
+  @media (min-width: 1100px) {
+    body { --s: clamp(260px, 25vw, 420px); display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--s) * 1.45); grid-template-rows: auto minmax(0, 1fr); column-gap: 40px; padding-right: 56px; }
+    header { grid-column: 1 / -1; }
+    #deck { display: block; align-self: center; }
+    #deck.empty { visibility: hidden; }
+    .stage { position: relative; width: calc(var(--s) * 1.45); height: var(--s); }
+    .sleeve { position: absolute; inset: 0 auto 0 0; width: var(--s); height: var(--s); z-index: 1; border-radius: 4px;
+      background: #222 center / cover; box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.06); }
+    .vinyl { position: absolute; top: 2%; left: 0; width: 96%; aspect-ratio: 1; max-width: calc(var(--s) * .96);
+      transform: translateX(0); transition: transform .9s cubic-bezier(.2,.8,.2,1); }
+    #deck.out .vinyl { transform: translateX(46%); }
+    .disc { width: 100%; height: 100%; border-radius: 50%; animation: spin 1.8s linear infinite; animation-play-state: paused;
+      background: radial-gradient(circle, transparent 0 31%, #101012 31.5% 33.5%, transparent 34% 48%, rgba(255,255,255,.05) 48.3%, transparent 48.8% 69%, rgba(255,255,255,.05) 69.3%, transparent 69.8%),
+        repeating-radial-gradient(circle, #232327 0 1px, #18181b 1px 3px);
+      box-shadow: 0 18px 40px rgba(0,0,0,.6), inset 0 0 0 2px #2c2c31; position: relative; }
+    .disc::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
+      background: conic-gradient(from 30deg, transparent 0 8%, rgba(255,255,255,.12) 12%, transparent 18% 58%, rgba(255,255,255,.09) 62%, transparent 68%); }
+    .label { position: absolute; inset: 33%; border-radius: 50%; background: #333 center / cover; }
+    .label::after { content: ''; position: absolute; inset: 46%; border-radius: 50%; background: var(--bg); }
+    #deck.playing .disc { animation-play-state: running; }
+    .meta { margin-top: 28px; width: var(--s); }
+    .meta .t { font-size: 22px; font-weight: 650; color: var(--fg); }
+    .meta .a, .meta .al { font-size: 16px; color: var(--dim); margin-top: 4px; }
+    .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { .disc { animation: none !important; } .vinyl { transition: none !important; } }
+</style>
+</head>
+<body>
+  <header id="now"></header>
+  <section id="lyrics" aria-live="polite"><p id="status">Loading…</p></section>
+  <aside id="deck" class="empty" aria-hidden="true">
+    <div class="stage"><div class="vinyl"><div class="disc"><div class="label" id="label"></div></div></div><div class="sleeve" id="sleeve"></div></div>
+    <div class="meta"><div class="t" id="m-t"></div><div class="a" id="m-a"></div><div class="al" id="m-al"></div></div>
+  </aside>
+
+<script src="cuesync.js"></script>
+<script>
+  // The page asks /api/now (the Netlify function, which asks Spotify) every 5 s and runs its own clock between answers.
+  const POLL_MS = 5000, JITTER_MS = 400; // each poll is a Spotify call: do not go lower
+  const STREAM = ''; // optional push server (Server-Sent Events); empty = poll only
+  const { createCueSync } = CueSync;
+  const el = id => document.getElementById(id);
+  let track = null, lines = [], sync = null, active = -2;
+
+  // Access key: opened once from <your site>/#key=..., then remembered by this browser.
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('key');
+  if (fromHash) { localStorage.setItem('lyrics-live-key', fromHash); history.replaceState(null, '', location.pathname + location.search); }
+  const KEY = localStorage.getItem('lyrics-live-key') || '';
+  let locked = !KEY;
+  const api = path => fetch(path, { cache: 'no-store', headers: { authorization: 'Bearer ' + KEY } });
+
+  function status(html) { if (!track) deck(null); el('lyrics').className = ''; el('lyrics').innerHTML = `<p id="status">${html}</p>`; active = -2; }
+
+  function deck(t) {
+    const d = el('deck');
+    d.classList.toggle('empty', !t);
+    if (!t) return d.classList.remove('out', 'playing');
+    const art = t.image ? `url("${t.image}")` : '';
+    el('sleeve').style.backgroundImage = art; el('label').style.backgroundImage = art;
+    el('m-t').textContent = t.name; el('m-a').textContent = (t.artists || []).join(', '); el('m-al').textContent = t.album || '';
+    d.classList.remove('out'); void d.offsetWidth; d.classList.add('out'); // record slides back in, then out, for each new song
+  }
+
+  function render(d) {
+    track = d.track; lines = d.lines || []; active = -2;
+    el('now').textContent = `${track.name} — ${track.artists.join(', ')}`;
+    deck(track);
+    sync = createCueSync({ now: () => performance.now(), cueBook: d.lyrics.status === 'synced' ? { [track.id]: lines.map(l => ({ start: l.start_ms })) } : {} }); // clock for every song (the record spins); line highlight only when timed
+    if (d.lyrics.status === 'instrumental') return status('Instrumental');
+    if (d.lyrics.status === 'none' || !lines.length) return status('No lyrics found for this song');
+    const box = el('lyrics');
+    box.scrollTo({ top: 0, behavior: 'instant' }); // new song starts at the top, not at the old song's scroll spot
+    box.className = d.lyrics.status === 'plain' ? 'plain' : '';
+    box.replaceChildren(...lines.map((l, i) => {
+      const n = document.createElement('div');
+      n.className = 'line' + (l.text ? '' : ' gap'); n.id = 'l' + i;
+      const o = document.createElement('div'); o.className = 'o'; o.textContent = l.text || '♪';
+      if (d.lyrics.language) o.lang = d.lyrics.language;
+      n.append(o);
+      if (l.translation) { const e = document.createElement('div'); e.className = 'tr'; e.lang = d.lyrics.translation?.language || ''; e.textContent = l.translation; n.append(e); }
+      return n;
+    }));
+    if (d.lyrics.status === 'plain') box.insertAdjacentHTML('afterbegin', '<p id="status" style="margin-bottom:24px">Lyrics found, but not timed</p>');
+    measure(); fit(-1, true);
+  }
+
+  // Anchor the clock from a pushed event. as_of says when position_ms was true (a replayed event can be older).
+  // This device's clock can be minutes off (the Samsung TV's was: lyrics jumped to the song's end until a pause).
+  // skew = device clock minus server clock, from the freshest server timestamp seen (the smallest difference).
+  let skew = Infinity;
+  const seen = asOf => { const t = Date.parse(asOf); if (t) skew = Math.min(skew, Date.now() - t); };
+  function anchor(d, jitter = 0) {
+    if (!sync || !track) return;
+    seen(d.as_of);
+    const age = Math.max(0, Date.now() - Date.parse(d.as_of) - skew);
+    const positionMs = Math.min(d.position_ms + (d.playing ? age : 0), track.duration_ms);
+    const s = jitter && sync.state();
+    if (s && Math.abs(s.positionMs - positionMs) < jitter) return; // network jitter: keep the running clock
+    sync.observe({ trackId: track.id, title: track.name, durationMs: track.duration_ms, positionMs, playing: d.playing });
+  }
+
+  function stream() {
+    const es = new EventSource(STREAM + '?key=' + encodeURIComponent(KEY));
+    let heard = false, fails = 0;
+    es.addEventListener('track', e => { heard = true; const d = JSON.parse(e.data); render(d); anchor(d); });
+    es.addEventListener('line', e => { // re-sync on every sung line, so a wrong start corrects itself within one line
+      heard = true;
+      const d = JSON.parse(e.data), s = sync && sync.state();
+      if (track && d.track_id === track.id) anchor({ ...d, playing: s ? s.playing : true }, JITTER_MS);
+    });
+    es.addEventListener('state', e => {
+      heard = true;
+      const d = JSON.parse(e.data);
+      if (!d.track_id) { track = null; sync = null; el('now').textContent = ''; return status('Nothing playing'); }
+      if (track && d.track_id === track.id) anchor(d);
+    });
+    es.onerror = () => {
+      // Closed (refused) or never connected after a few tries: fall back to checking Netlify.
+      if (es.readyState === EventSource.CLOSED || (!heard && ++fails >= 3)) { es.close(); poll(); }
+    };
+  }
+
+  async function poll(once) {
+    try {
+      const r0 = await api('/api/now');
+      const t1 = performance.now();
+      let d = await r0.json();
+      if (d.as_of) seen(d.as_of); // a fresh server time: calibrates the clock before the stream replays older events
+      if (r0.status === 403) { track = null; sync = null; el('now').textContent = ''; localStorage.removeItem('lyrics-live-key'); locked = true; return status('Locked. Open your private link.'); }
+      if (r0.status === 401) { track = null; sync = null; el('now').textContent = ''; return status('<a href="/api/login">Connect Spotify</a>'); }
+      if (!r0.ok) return; // transient (rate limit, Spotify hiccup): keep the clock running
+      if (!d.track) { track = null; sync = null; el('now').textContent = ''; return status(d.note || 'Nothing playing'); }
+      if (!track || d.track.id !== track.id) {
+        const full = await api('/api/now?full=1');
+        if (!full.ok) return;
+        d = await full.json();
+        if (!d.track) return;
+        render(d);
+      }
+      if (!sync) return;
+      const s = sync.state();
+      const est = d.position_ms; // as of ~t1
+      // Ignore small differences (network jitter) so lines don't flicker; any real seek/pause/resume re-anchors.
+      if (s && s.playing === d.playing && Math.abs(s.positionMs - est) < JITTER_MS) return;
+      sync.observe({ trackId: track.id, title: track.name, durationMs: track.duration_ms, positionMs: est, playing: d.playing, observedMono: t1 });
+    } catch { /* offline: try again */ }
+    finally { if (!locked && !once) setTimeout(poll, POLL_MS); }
+  }
+
+  async function start() {
+    const q = new URLSearchParams(location.search);
+    if (q.has('code')) {
+      status('Connecting Spotify…');
+      const r = await fetch(`/api/callback?code=${encodeURIComponent(q.get('code'))}&state=${encodeURIComponent(q.get('state') || '')}`, { method: 'POST' });
+      history.replaceState(null, '', '/');
+      if (!r.ok) return status(`Spotify login failed. <a href="/api/login">Try again</a>`);
+    } else if (q.has('error')) {
+      history.replaceState(null, '', '/');
+      return status(`Spotify login was cancelled. <a href="/api/login">Try again</a>`);
+    }
+    if (locked) return status('Locked. Open your private link.');
+    await poll(true); // one check through Netlify: shows Locked / Connect Spotify / the current song right away
+    if (!locked) (STREAM ? stream() : poll());
+  }
+  start();
+
+  // Line sizes, as on iOS: the sung line at full size, the rest shrunk to --small and fading with distance
+  // (max(.25, .85 - .15 * distance)); untimed lyrics all small. heights = each line's text at full size.
+  const css = (k, d) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(k)) || d;
+  let PAD = 20;
+  let heights = [];
+  function measure() {
+    const ns = el('lyrics').querySelectorAll('.line');
+    PAD = css('--gap', 20);
+    ns.forEach(n => { n.style.transition = 'none'; n.style.height = ''; n.style.transform = 'none'; });
+    heights = Array.prototype.map.call(ns, n => n.offsetHeight - PAD);
+    ns.forEach(n => { n.style.transition = ''; });
+  }
+  function fit(i, instant) {
+    const box = el('lyrics'), ns = box.querySelectorAll('.line');
+    if (!ns.length) return;
+    const small = css('--small', .633), reach = css('--reach', 99);
+    const plain = box.className === 'plain', c = Math.max(i, 0);
+    let top = parseFloat(getComputedStyle(box).paddingTop) || 0, mid = 0;
+    ns.forEach((n, j) => {
+      const s = j === i ? 1 : small, h = heights[j] * s + PAD;
+      n.style.transform = s === 1 ? 'none' : 'scale(' + s + ')';
+      n.style.height = h + 'px';
+      n.style.opacity = plain ? .7 : j === i ? 1 : Math.abs(j - c) > reach ? 0 : Math.max(.25, .85 - .15 * Math.abs(j - c));
+      if (j < c) top += h; else if (j === c) mid = h / 2;
+    });
+    if (!plain) box.scrollTo({ top: top + mid - box.clientHeight / 2, behavior: instant ? 'instant' : 'smooth' }); // final layout, not mid-transition
+  }
+  addEventListener('resize', () => { measure(); fit(active, true); });
+
+  (function frame() {
+    const s = sync && sync.state();
+    el('deck').classList.toggle('playing', !!(s && s.playing));
+    const i = s ? s.cueIndex : -1;
+    if (i !== active) {
+      const prev = active >= 0 && el('l' + active);
+      if (prev) prev.classList.remove('on');
+      const n = i >= 0 && el('l' + i);
+      if (n) n.classList.add('on');
+      active = i;
+      fit(i);
+    }
+    requestAnimationFrame(frame);
+  })();
+</script>
+</body>
+</html>
