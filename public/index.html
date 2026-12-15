@@ -38,32 +38,44 @@
   .line.on .tr { color: var(--tr); }
   #status { font-size: 22px; color: var(--dim); text-align: center; }
   #status a { color: var(--fg); }
-  /* Desktop only: record sleeve (album art) with the vinyl sliding out of it, spinning while the song plays. */
-  #deck { display: none; }
+  /* Record sleeve (album art) with the vinyl sliding out of it, spinning while the song plays. Beside the lyrics on
+     desktop; under them on phones, as in the iOS app (owner, Dec 15 2026). Tablet widths in between: lyrics only. */
+  #deck { display: none; --stage: 1.45; --out: 46%; }
+  #deck.empty { visibility: hidden; }
+  .stage { position: relative; width: calc(var(--s) * var(--stage)); height: var(--s); }
+  .sleeve { position: absolute; inset: 0 auto 0 0; width: var(--s); height: var(--s); z-index: 1; border-radius: 4px;
+    background: #222 center / cover; box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.06); }
+  .vinyl { position: absolute; top: 2%; left: 0; width: 96%; aspect-ratio: 1; max-width: calc(var(--s) * .96);
+    transform: translateX(0); transition: transform .9s cubic-bezier(.2,.8,.2,1); }
+  #deck.out .vinyl { transform: translateX(var(--out)); }
+  .disc { width: 100%; height: 100%; border-radius: 50%; animation: spin 1.8s linear infinite; animation-play-state: paused;
+    background: radial-gradient(circle, transparent 0 31%, #101012 31.5% 33.5%, transparent 34% 48%, rgba(255,255,255,.05) 48.3%, transparent 48.8% 69%, rgba(255,255,255,.05) 69.3%, transparent 69.8%),
+      repeating-radial-gradient(circle, #232327 0 1px, #18181b 1px 3px);
+    box-shadow: 0 18px 40px rgba(0,0,0,.6), inset 0 0 0 2px #2c2c31; position: relative; }
+  .disc::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 30deg, transparent 0 8%, rgba(255,255,255,.12) 12%, transparent 18% 58%, rgba(255,255,255,.09) 62%, transparent 68%); }
+  .label { position: absolute; inset: 33%; border-radius: 50%; background: #333 center / cover; }
+  .label::after { content: ''; position: absolute; inset: 46%; border-radius: 50%; background: var(--bg); }
+  #deck.playing .disc { animation-play-state: running; }
+  .meta { margin-top: 28px; width: var(--s); }
+  .meta .t { font-size: 22px; font-weight: 650; color: var(--fg); }
+  .meta .a, .meta .al { font-size: 16px; color: var(--dim); margin-top: 4px; }
+  .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @media (min-width: 1100px) {
     body { --s: clamp(260px, 25vw, 420px); display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--s) * 1.45); grid-template-rows: auto minmax(0, 1fr); column-gap: 40px; padding-right: 56px; }
     header { grid-column: 1 / -1; }
     #deck { display: block; align-self: center; }
-    #deck.empty { visibility: hidden; }
-    .stage { position: relative; width: calc(var(--s) * 1.45); height: var(--s); }
-    .sleeve { position: absolute; inset: 0 auto 0 0; width: var(--s); height: var(--s); z-index: 1; border-radius: 4px;
-      background: #222 center / cover; box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.06); }
-    .vinyl { position: absolute; top: 2%; left: 0; width: 96%; aspect-ratio: 1; max-width: calc(var(--s) * .96);
-      transform: translateX(0); transition: transform .9s cubic-bezier(.2,.8,.2,1); }
-    #deck.out .vinyl { transform: translateX(46%); }
-    .disc { width: 100%; height: 100%; border-radius: 50%; animation: spin 1.8s linear infinite; animation-play-state: paused;
-      background: radial-gradient(circle, transparent 0 31%, #101012 31.5% 33.5%, transparent 34% 48%, rgba(255,255,255,.05) 48.3%, transparent 48.8% 69%, rgba(255,255,255,.05) 69.3%, transparent 69.8%),
-        repeating-radial-gradient(circle, #232327 0 1px, #18181b 1px 3px);
-      box-shadow: 0 18px 40px rgba(0,0,0,.6), inset 0 0 0 2px #2c2c31; position: relative; }
-    .disc::after { content: ''; position: absolute; inset: 0; border-radius: 50%;
-      background: conic-gradient(from 30deg, transparent 0 8%, rgba(255,255,255,.12) 12%, transparent 18% 58%, rgba(255,255,255,.09) 62%, transparent 68%); }
-    .label { position: absolute; inset: 33%; border-radius: 50%; background: #333 center / cover; }
-    .label::after { content: ''; position: absolute; inset: 46%; border-radius: 50%; background: var(--bg); }
-    #deck.playing .disc { animation-play-state: running; }
-    .meta { margin-top: 28px; width: var(--s); }
-    .meta .t { font-size: 22px; font-weight: 650; color: var(--fg); }
-    .meta .a, .meta .al { font-size: 16px; color: var(--dim); margin-top: 4px; }
-    .meta div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+  /* Phones: the iOS split. Lyrics in the top half, the record in the bottom half with the title under it; no header. */
+  @media (max-width: 699px) and (min-height: 500px) { /* a phone on its side is too short for both: lyrics only */
+    body { --s: min(54vw, 31vh); padding-bottom: env(safe-area-inset-bottom); }
+    header { display: none; }
+    #lyrics { flex: none; height: 50%; padding: calc(25vh - 30px) 0; mask-image: linear-gradient(transparent, #000 20%, #000 80%, transparent); }
+    #deck { flex: none; height: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; --stage: 1.56; --out: 58.3%; }
+    .meta { margin-top: 18px; width: calc(var(--s) * 1.56); text-align: center; }
+    .meta .t { font-size: 18px; font-weight: 600; }
+    .meta .a { font-size: 15px; }
+    .meta .al { display: none; }
   }
   @keyframes spin { to { transform: rotate(1turn); } }
   @media (prefers-reduced-motion: reduce) { .disc { animation: none !important; } .vinyl { transition: none !important; } }
