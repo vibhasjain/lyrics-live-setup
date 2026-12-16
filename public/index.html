@@ -21,7 +21,7 @@
   body {
     display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
     font: 16px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    padding: max(20px, env(safe-area-inset-top)) 24px 0;
+    padding: max(20px, env(safe-area-inset-top)) 24px 0; -webkit-tap-highlight-color: transparent;
   }
   header { color: var(--dim); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 20px; }
   #lyrics { flex: 1; overflow-y: auto; scroll-behavior: smooth; padding: 38vh 0; max-width: 760px; width: 100%; margin: 0 auto;
@@ -32,23 +32,41 @@
   .line { color: var(--dim); transform-origin: 0 0; overflow: visible;
     transition: transform .25s ease-out, height .25s ease-out, opacity .25s, color .2s; }
   .line { padding-bottom: var(--gap); } /* fit() keeps the gap unscaled */
-  .line .o { font-size: var(--big); font-weight: 700; line-height: 1.2; }
-  .line .tr { font-size: var(--big-tr); font-weight: 400; line-height: 1.2; margin-top: 4px; color: var(--tr-dim); }
+  .line .o, .ph .o { font-size: var(--big); font-weight: 700; line-height: 1.2; }
+  .line .tr, .ph .tr { font-size: var(--big-tr); font-weight: 400; line-height: 1.2; margin-top: 4px; color: var(--tr-dim); }
   .line.on { color: var(--fg); }
-  .line.on .tr { color: var(--tr); }
+  .line.on .tr, .ph .tr { color: var(--tr); }
   #status { font-size: 22px; color: var(--dim); text-align: center; }
   #status a { color: var(--fg); }
+  /* Empty states mirror the content they replace: a placeholder set as the sung line, amber line under it, breathing. */
+  #status.ph { color: var(--fg); text-align: left; }
+  .ph.br { animation: breathe 4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .6; } }
+  /* Scrub bar: right of the lyrics, only while scrubbing (placed by bar()). */
+  #bar { position: fixed; width: 2px; border-radius: 1px; overflow: hidden; background: rgba(255,255,255,.14); opacity: 0;
+    transition: opacity .3s; pointer-events: none; z-index: 2; }
+  #bar.on { opacity: 1; }
+  #bar i { display: block; height: 100%; background: var(--fg); transform-origin: 0 0; }
   /* Record sleeve (album art) with the vinyl sliding out of it, spinning while the song plays. Beside the lyrics on
      desktop; under them on phones, as in the iOS app (owner, Dec 15 2026). Tablet widths in between: lyrics only. */
-  #deck { display: none; --stage: 1.45; --out: 46%; }
-  #deck.empty { visibility: hidden; }
+  #deck { display: none; --stage: 1.45; --out: 46%; user-select: none; -webkit-user-select: none; touch-action: none; }
+  /* The record is the control: tap = play/pause, grab and turn = scrub; drag the sleeve sideways = next / previous. */
+  .vinyl, .sleeve { cursor: grab; }
+  .disc { transition: filter .2s; will-change: transform; }
+  @media (hover: hover) { .vinyl:hover .disc { filter: brightness(1.2); } }
+  /* Nothing to show: a blank sleeve and a clear record. */
+  #deck.empty .sleeve { background-color: #1b1c20; }
+  #deck.empty .disc { background: radial-gradient(circle, transparent 0 31%, rgba(255,255,255,.1) 31.5% 33.5%, transparent 34%),
+      repeating-radial-gradient(circle, rgba(255,255,255,.045) 0 1px, transparent 1px 3px);
+    box-shadow: inset 0 0 0 2px rgba(255,255,255,.12); }
+  #deck.empty .label { background: rgba(255,255,255,.05); }
   .stage { position: relative; width: calc(var(--s) * var(--stage)); height: var(--s); }
   .sleeve { position: absolute; inset: 0 auto 0 0; width: var(--s); height: var(--s); z-index: 1; border-radius: 4px;
     background: #222 center / cover; box-shadow: 0 24px 60px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.06); }
   .vinyl { position: absolute; top: 2%; left: 0; width: 96%; aspect-ratio: 1; max-width: calc(var(--s) * .96);
     transform: translateX(0); transition: transform .9s cubic-bezier(.2,.8,.2,1); }
   #deck.out .vinyl { transform: translateX(var(--out)); }
-  .disc { width: 100%; height: 100%; border-radius: 50%; animation: spin 1.8s linear infinite; animation-play-state: paused;
+  .disc { width: 100%; height: 100%; border-radius: 50%; /* turned by frame(): from the song position, by hand while scrubbing */
     background: radial-gradient(circle, transparent 0 31%, #101012 31.5% 33.5%, transparent 34% 48%, rgba(255,255,255,.05) 48.3%, transparent 48.8% 69%, rgba(255,255,255,.05) 69.3%, transparent 69.8%),
       repeating-radial-gradient(circle, #232327 0 1px, #18181b 1px 3px);
     box-shadow: 0 18px 40px rgba(0,0,0,.6), inset 0 0 0 2px #2c2c31; position: relative; }
@@ -56,7 +74,6 @@
     background: conic-gradient(from 30deg, transparent 0 8%, rgba(255,255,255,.12) 12%, transparent 18% 58%, rgba(255,255,255,.09) 62%, transparent 68%); }
   .label { position: absolute; inset: 33%; border-radius: 50%; background: #333 center / cover; }
   .label::after { content: ''; position: absolute; inset: 46%; border-radius: 50%; background: var(--bg); }
-  #deck.playing .disc { animation-play-state: running; }
   .meta { margin-top: 28px; width: var(--s); }
   .meta .t { font-size: 22px; font-weight: 650; color: var(--fg); }
   .meta .a, .meta .al { font-size: 16px; color: var(--dim); margin-top: 4px; }
@@ -77,14 +94,17 @@
     .meta .a { font-size: 15px; }
     .meta .al { display: none; }
   }
-  @keyframes spin { to { transform: rotate(1turn); } }
-  @media (prefers-reduced-motion: reduce) { .disc { animation: none !important; } .vinyl { transition: none !important; } }
+  /* No record on screen (tablet widths, a phone on its side): the lyrics take the gestures instead of scrolling. */
+  /* Untimed lyrics are never scrolled for you, so there a finger still scrolls them (a tap still plays / pauses). */
+  @media (min-width: 700px) and (max-width: 1099px), (max-width: 699px) and (max-height: 499px) { #lyrics:not(.plain) { touch-action: none; } }
+  @media (prefers-reduced-motion: reduce) { .ph.br { animation: none; } .vinyl { transition: none !important; } }
 </style>
 </head>
 <body>
   <header id="now"></header>
-  <section id="lyrics" aria-live="polite"><p id="status">Loading…</p></section>
-  <aside id="deck" class="empty" aria-hidden="true">
+  <section id="lyrics" aria-live="polite"><p id="status"></p></section>
+  <div id="bar"><i></i></div>
+  <aside id="deck" class="empty out" aria-hidden="true">
     <div class="stage"><div class="vinyl"><div class="disc"><div class="label" id="label"></div></div></div><div class="sleeve" id="sleeve"></div></div>
     <div class="meta"><div class="t" id="m-t"></div><div class="a" id="m-a"></div><div class="al" id="m-al"></div></div>
   </aside>
@@ -96,36 +116,56 @@
   const STREAM = ''; // optional push server (Server-Sent Events); empty = poll only
   const { createCueSync } = CueSync;
   const el = id => document.getElementById(id);
-  let track = null, lines = [], sync = null, active = -2;
+  const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const STEP = window.SEEK_STEP || 5000; // Up / Down; the TV's tv.js makes it 10 s
+  const TURN_MS = 20000; // one turn of the record by hand = 20 s of song
+  let track = null, lines = [], info = null, sync = null, active = -2;
 
   // Access key: opened once from <your site>/#key=..., then remembered by this browser.
   const fromHash = new URLSearchParams(location.hash.slice(1)).get('key');
   if (fromHash) { localStorage.setItem('lyrics-live-key', fromHash); history.replaceState(null, '', location.pathname + location.search); }
   const KEY = localStorage.getItem('lyrics-live-key') || '';
   let locked = !KEY;
-  const api = path => fetch(path, { cache: 'no-store', headers: { authorization: 'Bearer ' + KEY } });
+  const api = (path, method, ms) => { // ms: give up after that long (AbortController: the TV's Chromium 85 has no AbortSignal.timeout)
+    const c = ms && window.AbortController ? new AbortController() : null;
+    if (c) setTimeout(() => c.abort(), ms);
+    return fetch(path, { method: method || 'GET', cache: 'no-store', signal: c ? c.signal : undefined, headers: { authorization: 'Bearer ' + KEY } });
+  };
 
-  function status(html) { if (!track) deck(null); el('lyrics').className = ''; el('lyrics').innerHTML = `<p id="status">${html}</p>`; active = -2; }
+  // Empty states mirror what they replace: the placeholder sits where the sung line would, set like it (amber line
+  // under it), breathing; the deck stays, with a blank sleeve and a clear record when there is no song.
+  function status(html, tr) {
+    if (!track) deck(null);
+    const box = el('lyrics');
+    box.className = ''; active = -2;
+    box.innerHTML = `<div id="status" class="ph${tr ? ' br' : ''}"><div class="o">${html}</div>${tr ? `<div class="tr" lang="es">${tr}</div>` : ''}</div>`;
+    const p = el('status').getBoundingClientRect(), b = box.getBoundingClientRect();
+    box.scrollTo({ top: box.scrollTop + p.top + p.height / 2 - b.top - b.height / 2, behavior: 'instant' });
+  }
 
+  let swapT = 0; // a next / previous waiting for its track event
   function deck(t) {
-    const d = el('deck');
+    const d = el('deck'), st = d.querySelector('.stage');
+    clearTimeout(swapT); swapT = 0;
+    st.style.transition = REDUCED ? 'opacity .3s' : 'transform .35s ease-out, opacity .35s'; st.style.transform = ''; st.style.opacity = '';
+    if (!t && d.classList.contains('empty')) return;
     d.classList.toggle('empty', !t);
-    if (!t) return d.classList.remove('out', 'playing');
-    const art = t.image ? `url("${t.image}")` : '';
+    const art = t && t.image ? `url("${t.image}")` : '';
     el('sleeve').style.backgroundImage = art; el('label').style.backgroundImage = art;
-    el('m-t').textContent = t.name; el('m-a').textContent = (t.artists || []).join(', '); el('m-al').textContent = t.album || '';
+    el('m-t').textContent = t ? t.name : ''; el('m-a').textContent = t ? (t.artists || []).join(', ') : ''; el('m-al').textContent = t && t.album || '';
     d.classList.remove('out'); void d.offsetWidth; d.classList.add('out'); // record slides back in, then out, for each new song
   }
 
-  function render(d) {
-    track = d.track; lines = d.lines || []; active = -2;
+  function render(d, quiet) { // quiet: the same song again (a heal), so no deck animation and the sung line stays put
+    const was = active;
+    track = d.track; lines = d.lines || []; info = d.lyrics; active = -2;
     el('now').textContent = `${track.name} — ${track.artists.join(', ')}`;
-    deck(track);
+    if (!quiet) deck(track);
     sync = createCueSync({ now: () => performance.now(), cueBook: d.lyrics.status === 'synced' ? { [track.id]: lines.map(l => ({ start: l.start_ms })) } : {} }); // clock for every song (the record spins); line highlight only when timed
-    if (d.lyrics.status === 'instrumental') return status('Instrumental');
-    if (d.lyrics.status === 'none' || !lines.length) return status('No lyrics found for this song');
+    if (d.lyrics.status === 'instrumental') return status('Instrumental', 'Solo música'); // same words as iOS LyricsPane
+    if (d.lyrics.status === 'none' || !lines.length) return status('No lyrics for this song', 'Esta canción no tiene letra');
     const box = el('lyrics');
-    box.scrollTo({ top: 0, behavior: 'instant' }); // new song starts at the top, not at the old song's scroll spot
+    if (!quiet) box.scrollTo({ top: 0, behavior: 'instant' }); // new song starts at the top, not at the old song's scroll spot
     box.className = d.lyrics.status === 'plain' ? 'plain' : '';
     box.replaceChildren(...lines.map((l, i) => {
       const n = document.createElement('div');
@@ -137,7 +177,10 @@
       return n;
     }));
     if (d.lyrics.status === 'plain') box.insertAdjacentHTML('afterbegin', '<p id="status" style="margin-bottom:24px">Lyrics found, but not timed</p>');
-    measure(); fit(-1, true);
+    if (!quiet) { measure(); fit(-1, true); return; }
+    const on = was >= 0 && el('l' + was);
+    if (on) { on.classList.add('on'); active = was; }
+    measure(was); // laid out in place with transitions off: no sweep from the top, no shrink-in
   }
 
   // Anchor the clock from a pushed event. as_of says when position_ms was true (a replayed event can be older).
@@ -155,20 +198,77 @@
     sync.observe({ trackId: track.id, title: track.name, durationMs: track.duration_ms, positionMs, playing: d.playing });
   }
 
+  // Instant, then confirmed: a control changes this screen's clock at once and goes to Spotify; the stream (whose bridge
+  // sees Spotify up to 3 s late) is ignored for that song until a state event agrees or 4 s pass. A call that failed
+  // (no device, relogin, rate limit) is undone then, back to the last thing the stream or Netlify said (truth). A state
+  // that disagreed during the hold (late) may be stale or may be Spotify doing something else ('previous' restarting the
+  // song): when the hold ends, Netlify is asked once what Spotify says now.
+  let holdUntil = 0, failed = false, late = false, truth = null, scrubbing = false, chain = Promise.resolve();
+  const held = () => scrubbing || performance.now() < holdUntil;
+  const waiting = {}; // the play/pause or seek call still queued, if any: a newer one of the same kind replaces it
+  function send(action, pos) { // one call per finished gesture (Spotify's quota is shared), in order, 5 s timeout each
+    holdUntil = performance.now() + 4000;
+    const q = '/api/control?action=' + action + (pos == null ? '' : '&position_ms=' + Math.round(pos));
+    const kind = action === 'seek' ? 'seek' : action === 'play' || action === 'pause' ? 'pp' : null; // next/previous all count
+    const job = { dead: false };
+    if (kind) { if (waiting[kind]) waiting[kind].dead = true; waiting[kind] = job; }
+    chain = chain.then(() => {
+      if (kind && waiting[kind] === job) waiting[kind] = null;
+      if (job.dead) return;
+      return api(q, 'POST', 5000).then(r => { if (!r.ok) failed = true; }, () => { failed = true; });
+    });
+  }
+  function confirms(d) {
+    const s = sync && sync.state();
+    if (!s) return true;
+    const pos = d.position_ms + (d.playing ? Math.max(0, Date.now() - Date.parse(d.as_of) - skew) : 0);
+    return d.playing === s.playing && Math.abs(pos - s.positionMs) < 1500;
+  }
+  const local = (pos, playing) => sync.observe({ trackId: track.id, title: track.name, durationMs: track.duration_ms, positionMs: Math.min(Math.max(pos, 0), track.duration_ms), playing });
+
+  // A copy with lines but no translations (the translator hiccuped when the bridge asked): keep the translated copy
+  // this screen already has, and ask Netlify once more 5 s later.
+  let healed = null;
+  function heal(d) {
+    if (!d.lines || !d.lines.length || d.lines.some(l => l.translation) || healed === d.track.id) return;
+    healed = d.track.id;
+    setTimeout(async () => {
+      try {
+        const r = await api('/api/now?full=1'), n = r.ok && await r.json();
+        if (!n || !n.track || !track || n.track.id !== track.id || !(n.lines || []).some(l => l.translation)) return;
+        const s = sync.state(); render(n, true); local(s.positionMs, s.playing); // same song, same clock: only the lines change
+      } catch { /* the next song tries again */ }
+    }, 5000);
+  }
+
   function stream() {
     const es = new EventSource(STREAM + '?key=' + encodeURIComponent(KEY));
     let heard = false, fails = 0;
-    es.addEventListener('track', e => { heard = true; const d = JSON.parse(e.data); render(d); anchor(d); });
+    es.addEventListener('track', e => {
+      heard = true;
+      const d = JSON.parse(e.data), same = track && d.track && d.track.id === track.id;
+      heal(d);
+      if (same && lines.some(l => l.translation) && !(d.lines || []).some(l => l.translation)) { d.lines = lines; d.lyrics = info; }
+      truth = d;
+      if (same && held()) return;
+      holdUntil = 0; failed = late = false;
+      render(d); anchor(d);
+    });
     es.addEventListener('line', e => { // re-sync on every sung line, so a wrong start corrects itself within one line
       heard = true;
-      const d = JSON.parse(e.data), s = sync && sync.state();
-      if (track && d.track_id === track.id) anchor({ ...d, playing: s ? s.playing : true }, JITTER_MS);
+      const d = JSON.parse(e.data);
+      if (!track || d.track_id !== track.id) return;
+      truth = { position_ms: d.position_ms, as_of: d.as_of, playing: truth ? truth.playing : true };
+      if (!held()) anchor({ ...d, playing: truth.playing }, JITTER_MS);
     });
     es.addEventListener('state', e => {
       heard = true;
       const d = JSON.parse(e.data);
-      if (!d.track_id) { track = null; sync = null; el('now').textContent = ''; return status('Nothing playing'); }
-      if (track && d.track_id === track.id) anchor(d);
+      if (!d.track_id) { if (scrubbing) return; track = null; sync = null; truth = null; el('now').textContent = ''; return status('Nothing playing', 'Nada sonando'); }
+      if (!track || d.track_id !== track.id) return;
+      truth = d;
+      if (scrubbing || (held() && !confirms(d))) { late = true; return; }
+      holdUntil = 0; failed = late = false; anchor(d);
     });
     es.onerror = () => {
       // Closed (refused) or never connected after a few tries: fall back to checking Netlify.
@@ -185,15 +285,17 @@
       if (r0.status === 403) { track = null; sync = null; el('now').textContent = ''; localStorage.removeItem('lyrics-live-key'); locked = true; return status('Locked. Open your private link.'); }
       if (r0.status === 401) { track = null; sync = null; el('now').textContent = ''; return status('<a href="/api/login">Connect Spotify</a>'); }
       if (!r0.ok) return; // transient (rate limit, Spotify hiccup): keep the clock running
-      if (!d.track) { track = null; sync = null; el('now').textContent = ''; return status(d.note || 'Nothing playing'); }
+      if (!d.track) { track = null; sync = null; truth = null; el('now').textContent = ''; return /^Nothing/.test(d.note || 'Nothing') ? status('Nothing playing', 'Nada sonando') : status(d.note); }
       if (!track || d.track.id !== track.id) {
         const full = await api('/api/now?full=1');
         if (!full.ok) return;
         d = await full.json();
         if (!d.track) return;
-        render(d);
+        render(d); heal(d);
+        holdUntil = 0; failed = late = false; // a new song ends any hold, as a stream track event does: anchor it now
       }
-      if (!sync) return;
+      truth = d;
+      if (!sync || held()) return;
       const s = sync.state();
       const est = d.position_ms; // as of ~t1
       // Ignore small differences (network jitter) so lines don't flicker; any real seek/pause/resume re-anchors.
@@ -225,11 +327,12 @@
   const css = (k, d) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(k)) || d;
   let PAD = 20;
   let heights = [];
-  function measure() {
+  function measure(i) { // i given: also lay the lines out around line i before transitions come back
     const ns = el('lyrics').querySelectorAll('.line');
     PAD = css('--gap', 20);
     ns.forEach(n => { n.style.transition = 'none'; n.style.height = ''; n.style.transform = 'none'; });
     heights = Array.prototype.map.call(ns, n => n.offsetHeight - PAD);
+    if (i != null) { fit(i, true); void el('lyrics').offsetHeight; }
     ns.forEach(n => { n.style.transition = ''; });
   }
   function fit(i, instant) {
@@ -249,9 +352,177 @@
   }
   addEventListener('resize', () => { measure(); fit(active, true); });
 
+  // ---- Controls: one capability set on every screen, each on its own input (web, TV, Car Thing, iPhone).
+  function toggle() {
+    const s = sync && sync.state();
+    if (!s || scrubbing) return;
+    local(s.positionMs, !s.playing); send(s.playing ? 'pause' : 'play');
+  }
+  let seekT = 0;
+  function seekBy(ms) { // arrows and the Car Thing's knob: the clock moves per press, one seek 300 ms after the last
+    const s = sync && sync.state();
+    if (!s || scrubbing) return;
+    local(s.positionMs + ms, s.playing); holdUntil = performance.now() + 4000; bar(true);
+    clearTimeout(seekT);
+    seekT = setTimeout(() => { seekT = 0; bar(false); if (sync) send('seek', sync.state().positionMs); }, 300);
+  }
+  function skip(dir) { // 1 = next, -1 = previous: the record goes back in, the sleeve leaves that way, a blank one comes in
+    if (!sync) return;
+    send(dir > 0 ? 'next' : 'previous');
+    const d = el('deck'), st = d.querySelector('.stage'), x = REDUCED ? 0 : 120;
+    d.classList.remove('out');
+    st.style.transition = 'transform .3s ease-in, opacity .3s'; st.style.transform = `translateX(${-dir * x}%)`; st.style.opacity = '0';
+    clearTimeout(swapT);
+    const t0 = swapT = setTimeout(() => { swapT = 0; if (track) deck(track); }, 4000); // no new song came: the old sleeve returns
+    setTimeout(() => {
+      if (swapT !== t0) return; // the new song already arrived (deck() brought the stage back)
+      el('sleeve').style.backgroundImage = el('label').style.backgroundImage = '';
+      st.style.transition = 'none'; st.style.transform = `translateX(${dir * x}%)`; void st.offsetWidth;
+      st.style.transition = 'transform .35s ease-out, opacity .35s'; st.style.transform = ''; st.style.opacity = '';
+    }, 300);
+  }
+  let barT = 0;
+  function bar(on) {
+    const b = el('bar');
+    clearTimeout(barT);
+    if (!on) { barT = setTimeout(() => b.classList.remove('on'), 600); return; }
+    const r = el('lyrics').getBoundingClientRect();
+    b.style.left = Math.min(r.right + 8, innerWidth - 6) + 'px'; b.style.top = r.top + r.height * .15 + 'px'; b.style.height = r.height * .7 + 'px';
+    b.classList.add('on');
+  }
+
+  // Keys (desktop and the TV remote): Space / Enter play-pause, Up / Down -/+ STEP (held = repeats), Left / Right previous / next.
+  addEventListener('keydown', e => {
+    const k = e.keyCode;
+    if (!sync || e.altKey || e.ctrlKey || e.metaKey || ![13, 32, 37, 38, 39, 40].includes(k)) return;
+    if (k === 13 && e.target.closest && e.target.closest('a')) return;
+    e.preventDefault();
+    if (k === 38 || k === 40) seekBy(k === 40 ? STEP : -STEP);
+    else if (!e.repeat) k === 37 || k === 39 ? skip(k === 39 ? 1 : -1) : toggle();
+  });
+
+  // Pointer (touch and mouse): the record (tap = play/pause, grab and turn = scrub, holding it still stops it), the
+  // sleeve (drag sideways = next / previous). Where no record shows, the lyrics: tap, drag up/down = scrub, swipe.
+  const noRecord = () => getComputedStyle(el('deck')).display === 'none';
+  let g = null; // the gesture in progress
+  addEventListener('pointerdown', e => {
+    if (g || !sync || e.button > 0) return;
+    const t = e.target, rec = !noRecord();
+    const zone = rec ? (t.closest('.vinyl') ? 'disc' : t.closest('#deck') ? 'sleeve' : null) : t.closest('#lyrics') ? 'lyrics' : null;
+    if (!zone) return;
+    if (e.pointerType === 'mouse') e.preventDefault(); // no text selection while dragging
+    const touch = e.pointerType === 'touch' && !window.QUIET;
+    if (touch) audio();
+    g = { zone, id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), ts: e.timeStamp, mode: null, touch };
+    try { t.setPointerCapture(e.pointerId); } catch { /* fine without */ }
+    if (zone === 'disc') g.timer = setTimeout(() => { if (g && !g.mode) grab(g.x, g.y); }, 300);
+  });
+  function grab(x, y) {
+    const s = sync.state();
+    g.mode = g.zone === 'lyrics' ? 'vscrub' : 'scrub'; scrubbing = true; g.was = s.playing; g.pos = s.positionMs;
+    const r = document.querySelector('.vinyl').getBoundingClientRect();
+    g.cx = r.left + r.width / 2; g.cy = r.top + r.height / 2; g.a = Math.atan2(y - g.cy, x - g.cx) * 180 / Math.PI;
+    local(g.pos, false);
+    if (s.playing) send('pause');
+    bar(true);
+    if (g.touch) scratch();
+  }
+  addEventListener('pointermove', e => {
+    if (!g || e.pointerId !== g.id) return;
+    const dx = e.clientX - g.x, dy = e.clientY - g.y, dt = Math.max(1, e.timeStamp - g.ts);
+    g.ts = e.timeStamp;
+    if (!g.mode && Math.hypot(dx, dy) > 6) {
+      clearTimeout(g.timer);
+      if (g.zone === 'lyrics' && e.pointerType !== 'mouse' && el('lyrics').className === 'plain') { g = null; return; } // a scroll
+      if (g.zone === 'sleeve' || (g.zone === 'lyrics' && Math.abs(dx) > Math.abs(dy))) g.mode = 'swipe';
+      else grab(e.clientX, e.clientY);
+    }
+    if (!sync) return;
+    if (g.mode === 'scrub') {
+      const a = Math.atan2(e.clientY - g.cy, e.clientX - g.cx) * 180 / Math.PI;
+      let d = a - g.a; d -= Math.round(d / 360) * 360; g.a = a;
+      angle += d; if (d) g.moved = true;
+      g.pos = Math.min(Math.max(g.pos + d / 360 * TURN_MS, 0), track.duration_ms); local(g.pos, false);
+      if (g.touch) winding(d / dt);
+    } else if (g.mode === 'vscrub') {
+      local(g.pos - dy * 100, false); g.moved = true; // drag up = later, 100 ms of song per px
+    } else if (g.mode === 'swipe' && g.zone === 'sleeve') {
+      const st = document.querySelector('.stage');
+      st.style.transition = 'none'; st.style.transform = `translateX(${dx}px)`; // the sleeve follows the finger 1:1
+    }
+  });
+  function end(e) {
+    if (!g || e.pointerId !== g.id) return;
+    const h = g; g = null; clearTimeout(h.timer);
+    if (h.touch) audio(); // phones only count the release as a user gesture: the sound starts from here
+    if (h.mode === 'scrub' || h.mode === 'vscrub') { // release: one seek, and play again if it was playing
+      scrubbing = false; bar(false); if (h.touch) winding(0);
+      if (!sync) return;
+      const p = sync.state().positionMs;
+      if (!h.moved) { // held still, never turned: no seek. A slow tap (under 700 ms) is a tap: a playing song stays paused
+        if (performance.now() - h.t < 700) { local(p, false); if (!h.was) toggle(); return; }
+        local(p, h.was); if (h.was) send('play'); return;
+      }
+      local(p, h.was); send('seek', p); if (h.was) send('play');
+    } else if (h.mode === 'swipe') {
+      const dx = e.clientX - h.x, w = h.zone === 'lyrics' ? el('lyrics').clientWidth : el('sleeve').offsetWidth;
+      const flick = Math.abs(dx) > 30 && Math.abs(dx) / (performance.now() - h.t) > .5;
+      if (e.type === 'pointerup' && (Math.abs(dx) > .3 * w || flick)) return skip(dx < 0 ? 1 : -1);
+      const st = document.querySelector('.stage');
+      st.style.transition = 'transform .25s ease-out'; st.style.transform = '';
+    } else if (e.type === 'pointerup' && h.zone !== 'sleeve') toggle();
+  }
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+
+  // Sound, on touch only (never desktop, TV or Car Thing): a scratch when the record is grabbed, a winding hiss that
+  // follows the turn speed. Synthesised, no files; the audio context is made inside the first touch.
+  let ac = null, noise = null, wind = null;
+  function audio() {
+    if (ac) { if (ac.state !== 'running') ac.resume(); return; }
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    ac = new C();
+    noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const ch = noise.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), gain = ac.createGain();
+    src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.Q.value = 3; gain.gain.value = 0;
+    src.connect(f); f.connect(gain); gain.connect(ac.destination); src.start();
+    wind = { f, gain };
+  }
+  function scratch() {
+    if (!ac) return;
+    const t = ac.currentTime, src = ac.createBufferSource(), f = ac.createBiquadFilter(), gain = ac.createGain();
+    src.buffer = noise; f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 1.5;
+    gain.gain.setValueAtTime(.3, t); gain.gain.exponentialRampToValueAtTime(.001, t + .12);
+    src.connect(f); f.connect(gain); gain.connect(ac.destination); src.start(t, Math.random() * .8, .15);
+  }
+  function winding(degPerMs) { // gain and pitch follow the turn; dies away when the finger stops
+    if (!wind) return;
+    const v = Math.min(Math.abs(degPerMs), 2), t = ac.currentTime;
+    wind.gain.gain.cancelScheduledValues(t); wind.f.frequency.cancelScheduledValues(t);
+    wind.gain.gain.setTargetAtTime(v * .06, t, .03); wind.f.frequency.setTargetAtTime(250 + v * 1200, t, .03);
+    wind.gain.gain.setTargetAtTime(0, t + .08, .08);
+  }
+
+  // 33⅓ rpm = 200°/s from the song position, as on iOS: turns while playing, eases down in 600 ms on pause and up in
+  // 400 ms on play; a scrub turns it by hand. Reduced motion: no idle turning.
+  const disc = document.querySelector('.disc'), fill = el('bar').firstChild;
+  let angle = 0, speed = 0, last = performance.now();
   (function frame() {
+    const now = performance.now(), dt = Math.min(now - last, 100);
+    last = now;
     const s = sync && sync.state();
     el('deck').classList.toggle('playing', !!(s && s.playing));
+    speed = scrubbing || REDUCED ? 0 : s && s.playing ? Math.min(1, speed + dt / 400) : Math.max(0, speed - dt / 600);
+    angle = (angle + speed * dt * .2) % 360;
+    disc.style.transform = 'rotate(' + angle.toFixed(2) + 'deg)';
+    if ((failed || late) && !held()) { // hold over: a call that didn't take goes back to what Spotify said; a dropped state asks once
+      const f = failed; failed = late = false;
+      if (!f) poll(true); else if (truth) anchor(truth);
+    }
+    if (s && el('bar').classList.contains('on')) fill.style.transform = 'scaleY(' + s.positionMs / s.durationMs + ')';
     const i = s ? s.cueIndex : -1;
     if (i !== active) {
       const prev = active >= 0 && el('l' + active);
@@ -259,7 +530,7 @@
       const n = i >= 0 && el('l' + i);
       if (n) n.classList.add('on');
       active = i;
-      fit(i);
+      fit(i, scrubbing); // by hand the lines follow at once (nothing re-wraps: they only scale)
     }
     requestAnimationFrame(frame);
   })();

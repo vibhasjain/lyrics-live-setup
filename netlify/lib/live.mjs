@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'node:crypto';
 export const CLIENT_ID = process.env.SPOTIFY_CLIENT_ID; // from your Spotify app; public identifier, not a secret
 export const SITE = (process.env.SITE_URL || process.env.URL || '').replace(/\/$/, ''); // your Netlify site address
 export const REDIRECT = SITE + '/';
-export const SCOPES = 'user-read-currently-playing user-read-playback-state';
+export const SCOPES = 'user-read-currently-playing user-read-playback-state user-modify-playback-state'; // modify: /api/control
 const UA = 'lyrics-live (personal)';
 
 const auth = () => getStore({ name: 'auth', consistency: 'strong' });
@@ -61,6 +61,18 @@ export async function accessToken() {
     ...a, access_token: t.access_token, refresh_token: t.refresh_token || a.refresh_token, expires_at: Date.now() + t.expires_in * 1000,
   });
   return t.access_token;
+}
+
+// While Spotify has us blocked (429), answer from here instead of calling it again (each call can extend the block).
+// Every Spotify call on this Client ID shares one quota: /api/now, /api/control and the Fly stream.
+export async function spotifyHeld() {
+  const until = Number(await auth().get('spotify-hold')) || 0;
+  return Date.now() < until ? Math.ceil((until - Date.now()) / 1000) : 0;
+}
+export async function holdSpotify(r) {
+  const s = Math.max(Number(r.headers.get('retry-after')) || 0, 5);
+  await auth().set('spotify-hold', String(Date.now() + s * 1000));
+  return s;
 }
 
 // ---------- lyrics ----------

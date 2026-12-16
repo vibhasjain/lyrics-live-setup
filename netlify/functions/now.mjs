@@ -1,11 +1,7 @@
 // GET /api/now — what's playing on Spotify right now, with the current lyric line and its English.
 //   ?full=1         include every timed line
 //   ?format=text    plain text for agents
-import { getStore } from '@netlify/blobs';
-import { accessToken, lyricsFor, lineAt, json, keyOk, SITE } from '../lib/live.mjs';
-
-// While Spotify has us blocked (429), answer from here instead of calling it again (each call can extend the block).
-const hold = () => getStore({ name: 'auth', consistency: 'strong' });
+import { accessToken, lyricsFor, lineAt, json, keyOk, SITE, spotifyHeld, holdSpotify } from '../lib/live.mjs';
 
 const fmt = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 
@@ -19,17 +15,13 @@ export default async req => {
   try { token = await accessToken(); } catch (e) { return json({ error: 'spotify_auth_failed', detail: e.message, login: SITE + '/api/login' }, 502); }
   if (!token) return json({ error: 'not_logged_in', login: SITE + '/api/login' }, 401);
 
-  const until = Number(await hold().get('spotify-hold')) || 0;
-  if (Date.now() < until) return json({ error: 'spotify_rate_limited', retry_after_s: Math.ceil((until - Date.now()) / 1000) }, 429);
+  const held = await spotifyHeld();
+  if (held) return json({ error: 'spotify_rate_limited', retry_after_s: held }, 429);
 
   const t0 = Date.now();
   const r = await fetch('https://api.spotify.com/v1/me/player/currently-playing', { headers: { authorization: 'Bearer ' + token } });
   const sampledAt = (t0 + Date.now()) / 2; // Spotify's progress_ms is roughly as of mid-request
-  if (r.status === 429) {
-    const s = Math.max(Number(r.headers.get('retry-after')) || 0, 5);
-    await hold().set('spotify-hold', String(Date.now() + s * 1000));
-    return json({ error: 'spotify_rate_limited', retry_after_s: s }, 429);
-  }
+  if (r.status === 429) return json({ error: 'spotify_rate_limited', retry_after_s: await holdSpotify(r) }, 429);
   if (r.status !== 200 && r.status !== 204) return json({ error: `spotify_${r.status}` }, 502);
   const p = r.status === 204 ? null : await r.json();
 

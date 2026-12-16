@@ -25,7 +25,8 @@ Google Translate ── each line, in the other language ───┘        │
   not every 5 seconds.
 - Lyrics and their translation are fetched once per song and saved.
 - English song: Spanish under each line. Any other language: English under each line.
-- Spotify stays the player. This only displays lyrics; it never controls playback.
+- Spotify stays the player. The page can also drive it (tap the record = play/pause, turn it = seek, swipe = next or
+  previous) through `POST /api/control`, one call per finished gesture.
 
 ## What is required, and what is not
 

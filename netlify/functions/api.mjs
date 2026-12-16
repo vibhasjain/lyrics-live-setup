@@ -14,6 +14,11 @@ GET ${SITE}/api/now
   ?format=text   plain text (current line marked "> "); with ?full=1 the whole song
   To follow along between calls: the current position = position_ms + (time since as_of) while playing.
 
+POST ${SITE}/api/control?action=play|pause|seek|next|previous[&position_ms=N]
+  Same key. Drives Spotify playback (needs Premium and an active device). Errors: no_active_device (409),
+  relogin (403: open /api/login once to grant playback control), spotify_rate_limited (429, retry_after_s).
+  One call per finished gesture: Spotify's quota is shared with /api/now.
+
 Lyrics: LRCLIB (lrclib.net). Login (one time): ${SITE}/api/login
 `, { headers: { 'content-type': 'text/plain; charset=utf-8', 'access-control-allow-origin': '*' } });
 
