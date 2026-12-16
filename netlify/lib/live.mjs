@@ -77,8 +77,15 @@ export function parseLrc(lrc) {
 // "Song - Remastered 2011" / "Song (feat. X)" -> "Song"
 const cleanTitle = s => s.replace(/\s+-\s+.*$/, '').replace(/\s*[([].*?[)\]]/g, '').trim();
 
-async function lrclib(path) {
-  const r = await fetch('https://lrclib.net/api/' + path, { headers: { 'user-agent': UA } });
+// One time budget per request: Netlify cuts a function off at 10 s, and a hung lookup must not cost the whole answer.
+const budget = (end, cap = 4000) => {
+  const ms = Math.min(cap, end - Date.now());
+  if (ms < 200) throw new Error('out of time');
+  return AbortSignal.timeout(ms);
+};
+
+async function lrclib(path, end) {
+  const r = await fetch('https://lrclib.net/api/' + path, { headers: { 'user-agent': UA }, signal: budget(end) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`lrclib ${r.status}`);
   return r.json();
@@ -93,13 +100,13 @@ export const sentenceCase = s => s.toLocaleLowerCase()
   .replace(/^(\P{L}*)(\p{L})/u, (_, pre, c) => pre + c.toLocaleUpperCase())
   .replace(/(^|[^\p{L}])i(?=[^\p{L}]|$)/gu, '$1I');
 
-export async function findLyrics(track) {
+export async function findLyrics(track, end = Date.now() + 8000) {
   const sec = Math.round(track.duration_ms / 1000);
-  const exact = await lrclib('get?' + new URLSearchParams({ artist_name: track.artists[0], track_name: track.name, album_name: track.album, duration: sec }));
+  const exact = await lrclib('get?' + new URLSearchParams({ artist_name: track.artists[0], track_name: track.name, album_name: track.album, duration: sec }), end);
   if (exact && exact.instrumental) return { status: 'instrumental', lines: [], lrclib_id: exact.id };
   const cands = exact ? [exact] : [];
   for (const name of [...new Set([track.name, cleanTitle(track.name)])]) {
-    cands.push(...((await lrclib('search?' + new URLSearchParams({ artist_name: track.artists[0], track_name: name }))) || []));
+    cands.push(...((await lrclib('search?' + new URLSearchParams({ artist_name: track.artists[0], track_name: name }), end)) || []));
   }
   // Timed lyrics first, then a matching length, then normal casing.
   const score = h => (h.syncedLyrics ? 4 : h.plainLyrics ? 1 : 0) + (Math.abs(h.duration - sec) <= 3 ? 2 : 0)
@@ -112,53 +119,132 @@ export async function findLyrics(track) {
   return { status: hit.syncedLyrics ? 'synced' : 'plain', lines, lrclib_id: hit.id };
 }
 
-// Google's free endpoint (the one Chrome's dictionary extension uses; unofficial). sl=auto also reports each line's language.
-async function gtranslate(texts, tl) {
+async function getJSON(url, end, tries = 1) {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' }, signal: budget(end) });
+      if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`);
+      return await r.json();
+    } catch (e) { if (i >= tries) throw e; }
+  }
+}
+
+// Free translators, all unofficial or quota-bound, tried in order per batch of 20: Google's Chrome-dictionary endpoint
+// (sl=auto reports each line's language), Google's gtx endpoint, then MyMemory line by line for whatever is still missing.
+// Returns what it got; lines nobody answered are missing from the map.
+async function gtranslate(texts, tl, sl, end) {
   const map = new Map();
+  const put = (t, text, lang) => { if (typeof text === 'string' && text.trim()) map.set(t, { text: text.trim(), lang: lang || null }); };
+  const q = encodeURIComponent;
   for (let i = 0; i < texts.length; i += 20) {
     const batch = texts.slice(i, i + 20);
-    const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${tl}&` + batch.map(t => 'q=' + encodeURIComponent(t)).join('&');
-    const r = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0' } });
-    if (!r.ok) throw new Error(`translate ${r.status}`);
-    const out = await r.json();
-    batch.forEach((t, j) => { const v = out[j]; const [text, lang] = Array.isArray(v) ? v : [v, null]; map.set(t, { text, lang }); });
+    try {
+      const out = await getJSON(`https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${sl}&tl=${tl}&` + batch.map(t => 'q=' + q(t)).join('&'), end, 2);
+      batch.forEach((t, j) => { const v = out[j]; const [text, lang] = Array.isArray(v) ? v : [v, null]; put(t, text, lang); });
+    } catch { /* next translator */ }
+    const left = batch.filter(t => !map.has(t));
+    if (left.length) try {
+      const out = await getJSON(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=` + q(left.join('\n')), end);
+      const got = out[0].map(s => s[0]).join('').split('\n');
+      if (got.length === left.length) left.forEach((t, j) => put(t, got[j], out[2]));
+    } catch { /* next translator */ }
+    for (const t of batch.filter(t => !map.has(t))) {
+      try {
+        const out = await getJSON(`https://api.mymemory.translated.net/get?langpair=${sl === 'auto' ? 'autodetect' : sl}|${tl}&q=` + q(t), end);
+        if (out.responseStatus !== 200) break; // quota used up
+        put(t, out.responseData.translatedText, out.responseData.detectedLanguage);
+      } catch { break; }
+    }
   }
   return map;
 }
 
+// Share of words two lines have in common (1 = same words). "Good morning everybody" vs "Good morning everyone" = .67.
+export const overlap = (a, b) => {
+  const set = s => new Set(s.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+  const A = set(a), B = set(b);
+  if (!A.size || !B.size) return 1;
+  let n = 0;
+  for (const w of A) if (B.has(w)) n++;
+  return n / Math.max(A.size, B.size);
+};
+const bare = s => s.toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
 // Rule: English songs get Spanish; Spanish and every other language get English.
 export const targetFor = language => (language === 'en' ? 'es' : 'en');
 
-export async function translate(lines) {
+export async function translate(lines, end = Date.now() + 8000) {
   const uniq = [...new Set(lines.map(l => l.text).filter(Boolean))];
-  let map = await gtranslate(uniq, 'en');
+  let map = await gtranslate(uniq, 'en', 'auto', end);
+  if (!map.size) throw new Error('translate: every translator failed');
   const langs = [...map.values()].map(v => v.lang).filter(Boolean);
   const count = x => langs.filter(y => y === x).length;
   const language = [...new Set(langs)].sort((x, y) => count(y) - count(x))[0] || null;
   const target = targetFor(language);
-  if (target !== 'en') map = await gtranslate(uniq, target);
+  if (target !== 'en') map = await gtranslate(uniq, target, 'auto', end);
+  if (!map.size) throw new Error('translate: every translator failed');
+  // Every line about to go blank is asked once more from the song's language: short lines get misdetected ("Solo" comes
+  // back as en) and a batch now and then hands a line back unchanged. The answer counts unless over half of it repeats the
+  // line's own words: forced from es, a real English "Good morning everybody" comes back as "Good morning everyone".
+  const unsure = language ? uniq.filter(t => { const m = map.get(t); return m && (m.lang === target || bare(m.text) === bare(t)); }) : [];
+  const again = unsure.length ? await gtranslate(unsure, target, language, end) : new Map();
+  for (const [t, v] of again) if (overlap(t, v.text) <= 0.5) map.set(t, { ...v, lang: language });
   for (const l of lines) {
     const m = map.get(l.text);
-    // A line already in the target language (e.g. an English line in a Spanish song) gets no translation.
-    l.translation = !m || m.lang === target || m.text === l.text ? null : m.text;
+    // A longer line already in the target language (an English line in a Spanish song) gets none; so does one that comes back unchanged ("Oh, oh").
+    l.translation = !m || m.lang === target || bare(m.text) === bare(l.text) ? null : m.text;
   }
-  return { language, target };
+  // complete: every line was answered (a partial answer still shows now; the song is retried on the next call)
+  return { language, target, complete: uniq.every(t => map.has(t)) && unsure.every(t => again.has(t)) };
 }
 
-const CACHE_V = 'v3/'; // bump when the cached shape changes
+const CACHE_V = 'v4/'; // bump when the cached shape changes (v4: flushes v3's cached null translations)
+const DAY = 86_400_000;
+
+// Our own copy in Supabase (table songs, service role only). Blobs stays first; Supabase answers a Blobs miss and gets
+// every save. Skipped when SUPABASE_URL is unset (the public setup repo); never fails a request.
+async function sb(path, init = {}) {
+  const { SUPABASE_URL: url, SUPABASE_SERVICE_KEY: key } = process.env;
+  if (!url || !key) return null;
+  try {
+    const r = await fetch(`${url}/rest/v1/${path}`, { ...init, signal: AbortSignal.timeout(2000),
+      headers: { apikey: key, authorization: 'Bearer ' + key, 'content-type': 'application/json', ...init.headers } });
+    return r.ok ? r : null;
+  } catch { return null; }
+}
+const FIELDS = ['status', 'lrclib_id', 'language', 'translation_language', 'translated', 'lines', 'fetched_at'];
+const pick = o => Object.fromEntries(FIELDS.map(f => [f, o[f] ?? null]));
+
+async function stored(id) {
+  const r = await sb(`songs?track_id=eq.${encodeURIComponent(id)}&select=${FIELDS.join(',')}`);
+  const row = r && (await r.json().catch(() => []))[0];
+  return row ? { ...row, lrclib_id: row.lrclib_id ?? undefined } : null;
+}
+
+export async function save(key, c, track) {
+  await cache().setJSON(key, c);
+  await sb('songs?on_conflict=track_id', { method: 'POST', headers: { prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ track_id: track.id, ...pick(c), ...(track.name ? { name: track.name, artists: track.artists, album: track.album } : {}), updated_at: new Date().toISOString() }) });
+}
 
 export async function lyricsFor(track) {
   const key = CACHE_V + track.id;
+  const end = Date.now() + 8000; // Spotify has used ~0.5 s of the function's 10 s
   let c = await cache().get(key, { type: 'json' });
-  if (!c) {
-    c = { ...(await findLyrics(track)), translated: false, fetched_at: new Date().toISOString() };
-    await cache().setJSON(key, c);
+  if (!c && (c = await stored(track.id))) await cache().setJSON(key, c);
+  // No lyrics, or untimed ones, may get a better upload: look again after a day.
+  if (!c || (['none', 'plain'].includes(c.status) && Date.now() - Date.parse(c.fetched_at) > DAY)) {
+    try {
+      c = { ...(await findLyrics(track, end)), translated: false, fetched_at: new Date().toISOString() };
+      await save(key, c, track);
+    } catch { if (!c) return { status: 'none', lines: [], translated: false }; } // LRCLIB down: answer, cache nothing, keep a stale copy
   }
   if (!c.translated && c.lines.some(l => l.text)) {
     try {
-      const { language, target } = await translate(c.lines);
-      Object.assign(c, { language, translation_language: target, translated: true });
-      await cache().setJSON(key, c);
+      const { language, target, complete } = await translate(c.lines, end);
+      // Done only with the song's language known and every line answered; else it is retried on the next call.
+      Object.assign(c, { language, translation_language: target, translated: !!language && complete });
+      await save(key, c, track);
     } catch { /* retry next call */ }
   }
   return c;
