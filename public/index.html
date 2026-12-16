@@ -34,14 +34,16 @@
   .line { padding-bottom: var(--gap); } /* fit() keeps the gap unscaled */
   .line .o, .ph .o { font-size: var(--big); font-weight: 700; line-height: 1.2; }
   .line .tr, .ph .tr { font-size: var(--big-tr); font-weight: 400; line-height: 1.2; margin-top: 4px; color: var(--tr-dim); }
+  /* Scrubbing by hand: sizes and positions change at once with the finger, only opacity and colour fade (owner, Dec 16 2026). */
+  body.scrub .line { transition: opacity .25s, color .2s; }
   .line.on { color: var(--fg); }
   .line.on .tr, .ph .tr { color: var(--tr); }
   #status { font-size: 22px; color: var(--dim); text-align: center; }
   #status a { color: var(--fg); }
-  /* Empty states mirror the content they replace: a placeholder set as the sung line, amber line under it, breathing. */
-  #status.ph { color: var(--fg); text-align: left; }
-  .ph.br { animation: breathe 4s ease-in-out infinite; }
-  @keyframes breathe { 50% { opacity: .6; } }
+  /* Empty states mirror the content they replace: a placeholder where the sung line sits, amber line under it. Quiet
+     on purpose (owner, Dec 16 2026: "it's an empty state"): centred, breathing between .18 and .32 over 5 s. */
+  #status.ph { color: var(--fg); text-align: center; opacity: .25; animation: breathe 2.5s ease-in-out infinite alternate; }
+  @keyframes breathe { from { opacity: .18; } to { opacity: .32; } }
   /* Scrub bar: right of the lyrics, only while scrubbing (placed by bar()). */
   #bar { position: fixed; width: 2px; border-radius: 1px; overflow: hidden; background: rgba(255,255,255,.14); opacity: 0;
     transition: opacity .3s; pointer-events: none; z-index: 2; }
@@ -50,8 +52,16 @@
   /* Record sleeve (album art) with the vinyl sliding out of it, spinning while the song plays. Beside the lyrics on
      desktop; under them on phones, as in the iOS app (owner, Dec 15 2026). Tablet widths in between: lyrics only. */
   #deck { display: none; --stage: 1.45; --out: 46%; user-select: none; -webkit-user-select: none; touch-action: none; }
-  /* The record is the control: tap = play/pause, grab and turn = scrub; drag the sleeve sideways = next / previous. */
+  /* The record is the control: tap the record or the sleeve = play/pause, grab and turn the record = scrub, swipe the
+     deck up (outside the record) = next. */
   .vinyl, .sleeve { cursor: grab; }
+  /* Pressed: record and sleeve shrink the moment a finger lands, and spring back past full size on release (peak ~1.034:
+     a bounce you can see). Its own wrapper, so it never fights the stage's swipe, the record's slide-out or the disc's turn. */
+  .press { transition: transform .38s cubic-bezier(.25,2.6,.5,1); }
+  .press.down { transform: scale(.93); transition: transform .1s ease-out; }
+  /* Skipping: the title fades out under the leaving sleeve and comes back with the new song (as on iOS). */
+  .meta { transition: opacity .3s; }
+  #deck.skip .meta { opacity: 0; }
   .disc { transition: filter .2s; will-change: transform; }
   @media (hover: hover) { .vinyl:hover .disc { filter: brightness(1.2); } }
   /* Nothing to show: a blank sleeve and a clear record. */
@@ -97,7 +107,7 @@
   /* No record on screen (tablet widths, a phone on its side): the lyrics take the gestures instead of scrolling. */
   /* Untimed lyrics are never scrolled for you, so there a finger still scrolls them (a tap still plays / pauses). */
   @media (min-width: 700px) and (max-width: 1099px), (max-width: 699px) and (max-height: 499px) { #lyrics:not(.plain) { touch-action: none; } }
-  @media (prefers-reduced-motion: reduce) { .ph.br { animation: none; } .vinyl { transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { #status.ph { animation: none; } .vinyl { transition: none !important; } .press { transition: transform .15s ease-out; } }
 </style>
 </head>
 <body>
@@ -105,7 +115,7 @@
   <section id="lyrics" aria-live="polite"><p id="status"></p></section>
   <div id="bar"><i></i></div>
   <aside id="deck" class="empty out" aria-hidden="true">
-    <div class="stage"><div class="vinyl"><div class="disc"><div class="label" id="label"></div></div></div><div class="sleeve" id="sleeve"></div></div>
+    <div class="press"><div class="stage"><div class="vinyl"><div class="disc"><div class="label" id="label"></div></div></div><div class="sleeve" id="sleeve"></div></div></div>
     <div class="meta"><div class="t" id="m-t"></div><div class="a" id="m-a"></div><div class="al" id="m-al"></div></div>
   </aside>
 
@@ -133,12 +143,13 @@
   };
 
   // Empty states mirror what they replace: the placeholder sits where the sung line would, set like it (amber line
-  // under it), breathing; the deck stays, with a blank sleeve and a clear record when there is no song.
+  // under it), faint and breathing; the deck stays, with a blank sleeve and a clear record when there is no song.
+  // Every placeholder has its Spanish line, in the same words as the iPhone app where the state exists on both.
   function status(html, tr) {
     if (!track) deck(null);
     const box = el('lyrics');
     box.className = ''; active = -2;
-    box.innerHTML = `<div id="status" class="ph${tr ? ' br' : ''}"><div class="o">${html}</div>${tr ? `<div class="tr" lang="es">${tr}</div>` : ''}</div>`;
+    box.innerHTML = `<div id="status" class="ph"><div class="o">${html}</div><div class="tr" lang="es">${tr}</div></div>`;
     const p = el('status').getBoundingClientRect(), b = box.getBoundingClientRect();
     box.scrollTo({ top: box.scrollTop + p.top + p.height / 2 - b.top - b.height / 2, behavior: 'instant' });
   }
@@ -146,7 +157,7 @@
   let swapT = 0; // a next / previous waiting for its track event
   function deck(t) {
     const d = el('deck'), st = d.querySelector('.stage');
-    clearTimeout(swapT); swapT = 0;
+    clearTimeout(swapT); swapT = 0; d.classList.remove('skip');
     st.style.transition = REDUCED ? 'opacity .3s' : 'transform .35s ease-out, opacity .35s'; st.style.transform = ''; st.style.opacity = '';
     if (!t && d.classList.contains('empty')) return;
     d.classList.toggle('empty', !t);
@@ -203,6 +214,14 @@
   // (no device, relogin, rate limit) is undone then, back to the last thing the stream or Netlify said (truth). A state
   // that disagreed during the hold (late) may be stale or may be Spotify doing something else ('previous' restarting the
   // song): when the hold ends, Netlify is asked once what Spotify says now.
+  // The bridge can report a pause 4.6-5.3 s after the call, past the hold, and stamps as_of with when it read Spotify (so
+  // a late 'paused' looks fresh). A stream event that disagrees with this screen is stale when it ARRIVES within 6 s of
+  // the last acknowledged play/pause/seek, or was observed before that ack + 1 s (a replay). Same rule as iOS. A stale
+  // state still asks Netlify once when no hold is left, so a real change from another device is not lost.
+  // Netlify's own answer is Spotify now: only the replay check applies to it (fromNetlify).
+  let lastAck = -Infinity, ackAt = -Infinity;
+  const stale = (d, fromNetlify) => !confirms(d) &&
+    ((!fromNetlify && performance.now() < ackAt + 6000) || (!!d.as_of && Date.parse(d.as_of) < lastAck + 1000));
   let holdUntil = 0, failed = false, late = false, truth = null, scrubbing = false, chain = Promise.resolve();
   const held = () => scrubbing || performance.now() < holdUntil;
   const waiting = {}; // the play/pause or seek call still queued, if any: a newer one of the same kind replaces it
@@ -215,7 +234,10 @@
     chain = chain.then(() => {
       if (kind && waiting[kind] === job) waiting[kind] = null;
       if (job.dead) return;
-      return api(q, 'POST', 5000).then(r => { if (!r.ok) failed = true; }, () => { failed = true; });
+      return api(q, 'POST', 5000).then(r => {
+        if (!r.ok) failed = true, ackAt = lastAck = -Infinity; // failed: the stream is the truth again, nothing it says is stale
+        else if (kind) { lastAck = Date.now() - (isFinite(skew) ? skew : 0); ackAt = performance.now(); } // next/previous: a new song's states count
+      }, () => { failed = true; ackAt = lastAck = -Infinity; });
     });
   }
   function confirms(d) {
@@ -249,6 +271,7 @@
       const d = JSON.parse(e.data), same = track && d.track && d.track.id === track.id;
       heal(d);
       if (same && lines.some(l => l.translation) && !(d.lines || []).some(l => l.translation)) { d.lines = lines; d.lyrics = info; }
+      if (same && stale(d)) return;
       truth = d;
       if (same && held()) return;
       holdUntil = 0; failed = late = false;
@@ -257,7 +280,7 @@
     es.addEventListener('line', e => { // re-sync on every sung line, so a wrong start corrects itself within one line
       heard = true;
       const d = JSON.parse(e.data);
-      if (!track || d.track_id !== track.id) return;
+      if (!track || d.track_id !== track.id || stale({ ...d, playing: truth ? truth.playing : true })) return;
       truth = { position_ms: d.position_ms, as_of: d.as_of, playing: truth ? truth.playing : true };
       if (!held()) anchor({ ...d, playing: truth.playing }, JITTER_MS);
     });
@@ -266,6 +289,7 @@
       const d = JSON.parse(e.data);
       if (!d.track_id) { if (scrubbing) return; track = null; sync = null; truth = null; el('now').textContent = ''; return status('Nothing playing', 'Nada sonando'); }
       if (!track || d.track_id !== track.id) return;
+      if (stale(d)) { late = true; return; } // not truth; Netlify is asked once when no hold is left
       truth = d;
       if (scrubbing || (held() && !confirms(d))) { late = true; return; }
       holdUntil = 0; failed = late = false; anchor(d);
@@ -282,10 +306,10 @@
       const t1 = performance.now();
       let d = await r0.json();
       if (d.as_of) seen(d.as_of); // a fresh server time: calibrates the clock before the stream replays older events
-      if (r0.status === 403) { track = null; sync = null; el('now').textContent = ''; localStorage.removeItem('lyrics-live-key'); locked = true; return status('Locked. Open your private link.'); }
-      if (r0.status === 401) { track = null; sync = null; el('now').textContent = ''; return status('<a href="/api/login">Connect Spotify</a>'); }
+      if (r0.status === 403) { track = null; sync = null; el('now').textContent = ''; localStorage.removeItem('lyrics-live-key'); locked = true; return status('Locked. Open your private link.', 'Bloqueado. Abre tu enlace privado.'); }
+      if (r0.status === 401) { track = null; sync = null; el('now').textContent = ''; return status('<a href="/api/login">Connect Spotify</a>', 'Conecta Spotify'); }
       if (!r0.ok) return; // transient (rate limit, Spotify hiccup): keep the clock running
-      if (!d.track) { track = null; sync = null; truth = null; el('now').textContent = ''; return /^Nothing/.test(d.note || 'Nothing') ? status('Nothing playing', 'Nada sonando') : status(d.note); }
+      if (!d.track) { track = null; sync = null; truth = null; el('now').textContent = ''; return /^Nothing/.test(d.note || 'Nothing') ? status('Nothing playing', 'Nada sonando') : status(d.note, 'No es una canción'); }
       if (!track || d.track.id !== track.id) {
         const full = await api('/api/now?full=1');
         if (!full.ok) return;
@@ -294,6 +318,7 @@
         render(d); heal(d);
         holdUntil = 0; failed = late = false; // a new song ends any hold, as a stream track event does: anchor it now
       }
+      if (stale(d, true)) return; // Netlify asked Spotify just now: only a replay from before the last ack is stale
       truth = d;
       if (!sync || held()) return;
       const s = sync.state();
@@ -308,15 +333,16 @@
   async function start() {
     const q = new URLSearchParams(location.search);
     if (q.has('code')) {
-      status('Connecting Spotify…');
+      status('Connecting Spotify…', 'Conectando Spotify…');
       const r = await fetch(`/api/callback?code=${encodeURIComponent(q.get('code'))}&state=${encodeURIComponent(q.get('state') || '')}`, { method: 'POST' });
       history.replaceState(null, '', '/');
-      if (!r.ok) return status(`Spotify login failed. <a href="/api/login">Try again</a>`);
+      if (!r.ok) return status(`Spotify login failed. <a href="/api/login">Try again</a>`, 'Falló el inicio de sesión en Spotify');
     } else if (q.has('error')) {
       history.replaceState(null, '', '/');
-      return status(`Spotify login was cancelled. <a href="/api/login">Try again</a>`);
+      return status(`Spotify login was cancelled. <a href="/api/login">Try again</a>`, 'Se canceló el inicio de sesión en Spotify');
     }
-    if (locked) return status('Locked. Open your private link.');
+    if (locked) return status('Locked. Open your private link.', 'Bloqueado. Abre tu enlace privado.');
+    status('Loading…', 'Cargando…');
     await poll(true); // one check through Netlify: shows Locked / Connect Spotify / the current song right away
     if (!locked) (STREAM ? stream() : poll());
   }
@@ -362,23 +388,24 @@
   function seekBy(ms) { // arrows and the Car Thing's knob: the clock moves per press, one seek 300 ms after the last
     const s = sync && sync.state();
     if (!s || scrubbing) return;
+    document.body.classList.add('scrub'); // lines jump with each press, as under a finger, until the seek goes
     local(s.positionMs + ms, s.playing); holdUntil = performance.now() + 4000; bar(true);
     clearTimeout(seekT);
-    seekT = setTimeout(() => { seekT = 0; bar(false); if (sync) send('seek', sync.state().positionMs); }, 300);
+    seekT = setTimeout(() => { seekT = 0; bar(false); if (!scrubbing) document.body.classList.remove('scrub'); if (sync) send('seek', sync.state().positionMs); }, 300);
   }
-  function skip(dir) { // 1 = next, -1 = previous: the record goes back in, the sleeve leaves that way, a blank one comes in
+  function skip(dir) { // 1 = next: the record goes back in, the sleeve leaves upward (previous: fades where it is), a blank one fades in in place
     if (!sync) return;
     send(dir > 0 ? 'next' : 'previous');
-    const d = el('deck'), st = d.querySelector('.stage'), x = REDUCED ? 0 : 120;
-    d.classList.remove('out');
-    st.style.transition = 'transform .3s ease-in, opacity .3s'; st.style.transform = `translateX(${-dir * x}%)`; st.style.opacity = '0';
+    const d = el('deck'), st = d.querySelector('.stage'), x = REDUCED || dir < 0 ? 0 : 80; // previous fades in place: a downward slide would cross the title
+    d.classList.remove('out'); d.classList.add('skip'); // the title fades until the new song (deck() brings it back)
+    st.style.transition = 'transform .3s ease-in, opacity .3s'; st.style.transform = `translateY(${-dir * x}%)`; st.style.opacity = '0';
     clearTimeout(swapT);
     const t0 = swapT = setTimeout(() => { swapT = 0; if (track) deck(track); }, 4000); // no new song came: the old sleeve returns
     setTimeout(() => {
       if (swapT !== t0) return; // the new song already arrived (deck() brought the stage back)
       el('sleeve').style.backgroundImage = el('label').style.backgroundImage = '';
-      st.style.transition = 'none'; st.style.transform = `translateX(${dir * x}%)`; void st.offsetWidth;
-      st.style.transition = 'transform .35s ease-out, opacity .35s'; st.style.transform = ''; st.style.opacity = '';
+      st.style.transition = 'none'; st.style.transform = ''; void st.offsetWidth; // fades in where it sits: never crosses the title
+      st.style.transition = 'opacity .35s'; st.style.opacity = '';
     }, 300);
   }
   let barT = 0;
@@ -401,40 +428,43 @@
     else if (!e.repeat) k === 37 || k === 39 ? skip(k === 39 ? 1 : -1) : toggle();
   });
 
-  // Pointer (touch and mouse): the record (tap = play/pause, grab and turn = scrub, holding it still stops it), the
-  // sleeve (drag sideways = next / previous). Where no record shows, the lyrics: tap, drag up/down = scrub, swipe.
+  // Pointer (touch and mouse), the iPhone's rule: a press that never travels TAP_PX is a tap however long it stays down;
+  // past it, it is a gesture. The record (tap = play/pause, turn = scrub), the sleeve (tap = play/pause), anywhere on the deck outside the record (swipe up = next: the sleeve follows the finger
+  // up). Where no record shows, the lyrics: tap = play/pause, drag up/down = scrub, a swipe up that starts in the bottom
+  // 15% of the screen = next. No pointer gesture for previous (a sideways swipe fought the scrub; owner, Dec 16 2026).
   const noRecord = () => getComputedStyle(el('deck')).display === 'none';
+  const press = on => document.querySelector('.press').classList.toggle('down', on); // shrink under the finger, bounce back on release
   let g = null; // the gesture in progress
+  const TAP_PX = 12;
   addEventListener('pointerdown', e => {
     if (g || !sync || e.button > 0) return;
     const t = e.target, rec = !noRecord();
-    const zone = rec ? (t.closest('.vinyl') ? 'disc' : t.closest('#deck') ? 'sleeve' : null) : t.closest('#lyrics') ? 'lyrics' : null;
+    const zone = rec ? (t.closest('.vinyl') ? 'disc' : t.closest('.sleeve') ? 'sleeve' : t.closest('#deck') ? 'deck' : null) : t.closest('#lyrics') ? 'lyrics' : null;
     if (!zone) return;
     if (e.pointerType === 'mouse') e.preventDefault(); // no text selection while dragging
-    const touch = e.pointerType === 'touch' && !window.QUIET;
-    if (touch) audio();
-    g = { zone, id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), ts: e.timeStamp, mode: null, touch };
+    if (zone === 'disc' || zone === 'sleeve') press(true);
+    g = { zone, id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), mode: null };
     try { t.setPointerCapture(e.pointerId); } catch { /* fine without */ }
-    if (zone === 'disc') g.timer = setTimeout(() => { if (g && !g.mode) grab(g.x, g.y); }, 300);
   });
   function grab(x, y) {
     const s = sync.state();
     g.mode = g.zone === 'lyrics' ? 'vscrub' : 'scrub'; scrubbing = true; g.was = s.playing; g.pos = s.positionMs;
+    document.body.classList.add('scrub');
     const r = document.querySelector('.vinyl').getBoundingClientRect();
     g.cx = r.left + r.width / 2; g.cy = r.top + r.height / 2; g.a = Math.atan2(y - g.cy, x - g.cx) * 180 / Math.PI;
     local(g.pos, false);
     if (s.playing) send('pause');
     bar(true);
-    if (g.touch) scratch();
   }
   addEventListener('pointermove', e => {
     if (!g || e.pointerId !== g.id) return;
-    const dx = e.clientX - g.x, dy = e.clientY - g.y, dt = Math.max(1, e.timeStamp - g.ts);
-    g.ts = e.timeStamp;
-    if (!g.mode && Math.hypot(dx, dy) > 6) {
-      clearTimeout(g.timer);
-      if (g.zone === 'lyrics' && e.pointerType !== 'mouse' && el('lyrics').className === 'plain') { g = null; return; } // a scroll
-      if (g.zone === 'sleeve' || (g.zone === 'lyrics' && Math.abs(dx) > Math.abs(dy))) g.mode = 'swipe';
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (!g.mode && Math.hypot(dx, dy) > TAP_PX) {
+      if (g.zone === 'disc') grab(e.clientX, e.clientY);
+      else if (g.zone !== 'lyrics') g.mode = 'swipe';
+      else if (e.pointerType !== 'mouse' && el('lyrics').className === 'plain') { g = null; return; } // a scroll
+      else if (Math.abs(dx) > Math.abs(dy)) { g = null; return; } // sideways: nothing
+      else if (dy < 0 && g.y > innerHeight * .85) g.mode = 'swipe';
       else grab(e.clientX, e.clientY);
     }
     if (!sync) return;
@@ -443,68 +473,32 @@
       let d = a - g.a; d -= Math.round(d / 360) * 360; g.a = a;
       angle += d; if (d) g.moved = true;
       g.pos = Math.min(Math.max(g.pos + d / 360 * TURN_MS, 0), track.duration_ms); local(g.pos, false);
-      if (g.touch) winding(d / dt);
     } else if (g.mode === 'vscrub') {
       local(g.pos - dy * 100, false); g.moved = true; // drag up = later, 100 ms of song per px
-    } else if (g.mode === 'swipe' && g.zone === 'sleeve') {
+    } else if (g.mode === 'swipe' && g.zone !== 'lyrics') {
       const st = document.querySelector('.stage');
-      st.style.transition = 'none'; st.style.transform = `translateX(${dx}px)`; // the sleeve follows the finger 1:1
+      st.style.transition = 'none'; st.style.transform = `translateY(${Math.min(0, dy)}px)`; // follows the finger up, never down
     }
   });
   function end(e) {
     if (!g || e.pointerId !== g.id) return;
-    const h = g; g = null; clearTimeout(h.timer);
-    if (h.touch) audio(); // phones only count the release as a user gesture: the sound starts from here
+    const h = g; g = null; press(false);
     if (h.mode === 'scrub' || h.mode === 'vscrub') { // release: one seek, and play again if it was playing
-      scrubbing = false; bar(false); if (h.touch) winding(0);
+      scrubbing = false; document.body.classList.remove('scrub'); bar(false);
       if (!sync) return;
       const p = sync.state().positionMs;
-      if (!h.moved) { // held still, never turned: no seek. A slow tap (under 700 ms) is a tap: a playing song stays paused
-        if (performance.now() - h.t < 700) { local(p, false); if (!h.was) toggle(); return; }
-        local(p, h.was); if (h.was) send('play'); return;
-      }
+      if (!h.moved) { local(p, h.was); if (h.was) send('play'); return; } // grabbed, never turned: no seek
       local(p, h.was); send('seek', p); if (h.was) send('play');
-    } else if (h.mode === 'swipe') {
-      const dx = e.clientX - h.x, w = h.zone === 'lyrics' ? el('lyrics').clientWidth : el('sleeve').offsetWidth;
-      const flick = Math.abs(dx) > 30 && Math.abs(dx) / (performance.now() - h.t) > .5;
-      if (e.type === 'pointerup' && (Math.abs(dx) > .3 * w || flick)) return skip(dx < 0 ? 1 : -1);
+    } else if (h.mode === 'swipe') { // up, mostly vertical, past a quarter of the deck (15% of the screen on the lyrics) or a flick
+      const up = h.y - e.clientY, far = h.zone === 'lyrics' ? innerHeight * .15 : el('deck').offsetHeight * .25;
+      const flick = up > 30 && up / (performance.now() - h.t) > .5;
+      if (e.type === 'pointerup' && up > Math.abs(e.clientX - h.x) && (up > far || flick)) return skip(1);
       const st = document.querySelector('.stage');
       st.style.transition = 'transform .25s ease-out'; st.style.transform = '';
-    } else if (e.type === 'pointerup' && h.zone !== 'sleeve') toggle();
+    } else if (e.type === 'pointerup' && h.zone !== 'deck') toggle();
   }
   addEventListener('pointerup', end);
   addEventListener('pointercancel', end);
-
-  // Sound, on touch only (never desktop, TV or Car Thing): a scratch when the record is grabbed, a winding hiss that
-  // follows the turn speed. Synthesised, no files; the audio context is made inside the first touch.
-  let ac = null, noise = null, wind = null;
-  function audio() {
-    if (ac) { if (ac.state !== 'running') ac.resume(); return; }
-    const C = window.AudioContext || window.webkitAudioContext;
-    if (!C) return;
-    ac = new C();
-    noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-    const ch = noise.getChannelData(0);
-    for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
-    const src = ac.createBufferSource(), f = ac.createBiquadFilter(), gain = ac.createGain();
-    src.buffer = noise; src.loop = true; f.type = 'bandpass'; f.Q.value = 3; gain.gain.value = 0;
-    src.connect(f); f.connect(gain); gain.connect(ac.destination); src.start();
-    wind = { f, gain };
-  }
-  function scratch() {
-    if (!ac) return;
-    const t = ac.currentTime, src = ac.createBufferSource(), f = ac.createBiquadFilter(), gain = ac.createGain();
-    src.buffer = noise; f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 1.5;
-    gain.gain.setValueAtTime(.3, t); gain.gain.exponentialRampToValueAtTime(.001, t + .12);
-    src.connect(f); f.connect(gain); gain.connect(ac.destination); src.start(t, Math.random() * .8, .15);
-  }
-  function winding(degPerMs) { // gain and pitch follow the turn; dies away when the finger stops
-    if (!wind) return;
-    const v = Math.min(Math.abs(degPerMs), 2), t = ac.currentTime;
-    wind.gain.gain.cancelScheduledValues(t); wind.f.frequency.cancelScheduledValues(t);
-    wind.gain.gain.setTargetAtTime(v * .06, t, .03); wind.f.frequency.setTargetAtTime(250 + v * 1200, t, .03);
-    wind.gain.gain.setTargetAtTime(0, t + .08, .08);
-  }
 
   // 33⅓ rpm = 200°/s from the song position, as on iOS: turns while playing, eases down in 600 ms on pause and up in
   // 400 ms on play; a scrub turns it by hand. Reduced motion: no idle turning.
@@ -530,7 +524,7 @@
       const n = i >= 0 && el('l' + i);
       if (n) n.classList.add('on');
       active = i;
-      fit(i, scrubbing); // by hand the lines follow at once (nothing re-wraps: they only scale)
+      fit(i, document.body.classList.contains('scrub')); // by hand or knob the lines follow at once (nothing re-wraps: they only scale)
     }
     requestAnimationFrame(frame);
   })();

@@ -21,6 +21,7 @@ export default async req => {
 
   const r = await fetch(`https://api.spotify.com/v1/me/player/${action}${action === 'seek' ? '?position_ms=' + pos : ''}`,
     { method: ACTIONS[action], headers: { authorization: 'Bearer ' + token } });
+  console.log('control', action, r.status); // shows in the function log: did Spotify take it?
   if (r.status === 429) return json({ error: 'spotify_rate_limited', retry_after_s: await holdSpotify(r) }, 429);
   if (r.ok) return json({ ok: true, action, ...(action === 'seek' ? { position_ms: pos } : {}) });
   const e = (await r.json().catch(() => ({}))).error || {};
